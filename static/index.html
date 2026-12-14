@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="音色工坊：在本地重塑音频音色的轻量工具。只改音色，不改时长。">
+  <meta name="description" content="音色工坊：在本地重塑音频音色与速度的轻量工具，支持 0.1×–3.0× 调速。">
   <title>音色工坊 · 听潮汐汐</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
@@ -66,7 +66,10 @@
         </svg>
       </span>
       <span class="brand-text">
-        <span class="brand-name">音色工坊</span>
+        <span class="brand-title">
+          <span class="brand-name">音色工坊</span>
+          <span class="brand-version">V1.1</span>
+        </span>
         <span class="brand-sub">听潮汐汐 · 本地声音塑形台</span>
       </span>
     </a>
@@ -121,7 +124,7 @@
       <div id="emptyState" class="empty-state" tabindex="0" role="button" aria-label="选择音频文件">
         <span class="eyebrow">LOCAL · PRIVATE · FFMPEG</span>
         <h1>把一段声音，<br>交给另一种<span>质地</span>。</h1>
-        <p>拖入音频文件，或点击选择。只改变音色与质感，不改变时长，不需要剪辑。</p>
+        <p>拖入音频文件，或点击选择。调整音色、质感与速度（0.1×–3.0×），不需要剪辑。</p>
         <div class="format-chips" aria-label="支持的音频格式">
           <span>WAV</span><span>MP3</span><span>M4A</span><span>FLAC</span><span>OGG</span><span>OPUS</span><span>+</span>
         </div>
@@ -177,9 +180,9 @@
           <div class="wave-foot">
             <span id="staleHint" class="stale-hint" hidden>
               <svg><use href="#i-warn"/></svg>
-              参数已改变，点击「试听重塑」刷新
+              设置已改变，点击「试听重塑」刷新
             </span>
-            <span id="audioNote">拖动右侧滑块，重新塑造这段声音的质地</span>
+            <span id="audioNote">拖动右侧滑块，调整音色与速度</span>
           </div>
         </div>
 
@@ -238,7 +241,7 @@
               </select>
             </label>
           </div>
-          <p id="loudnessHint" class="field-hint">保持原音频的整体响度，只改变音色。</p>
+          <p id="loudnessHint" class="field-hint">保持原音频的整体响度，只改变音色与速度。</p>
         </section>
 
         <div class="panel-actions">
@@ -263,7 +266,7 @@
       <div class="panel-veil" id="panelVeil">
         <span class="veil-ring"><svg><use href="#i-wave"/></svg></span>
         <strong>添加音频后开始调音</strong>
-        <span>选一段素材，声音配方会在这里展开。</span>
+        <span>选一段素材，声音配方与调速会在这里展开。</span>
       </div>
     </aside>
   </main>

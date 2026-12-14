@@ -6,7 +6,10 @@
    ———————————————————————————————————————————————— */
 
 const $ = (id) => document.getElementById(id);
-const PARAM_KEYS = ['pitch', 'formant', 'body', 'warmth', 'presence', 'air', 'rasp', 'breath'];
+const TIMBRE_KEYS = ['pitch', 'formant', 'body', 'warmth', 'presence', 'air', 'rasp', 'breath'];
+const SPEED_KEY = 'speed';
+const PARAM_KEYS = [...TIMBRE_KEYS, SPEED_KEY];
+const PARAM_DEFAULTS = { speed: 1 };
 const SUPPORTED_EXT = new Set([
   '.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg', '.opus', '.wma',
   '.aiff', '.aif', '.aifc', '.caf', '.mka', '.webm',
@@ -55,9 +58,15 @@ const PARAM_CONFIG = {
     hint: '在停顿和尾音里加入被门限控制的呼吸噪声。',
     format: (v) => `${Math.round(v)}`,
   },
+  speed: {
+    label: '速度', sub: 'SPEED', min: 0.1, max: 3, step: 0.05, bipolar: false, origin: 1,
+    hint: '调整播放速度（0.1×–3.0×）；时长随之改变，音高与音色保持不变。',
+    format: (v) => `${Number(Number(v).toFixed(2))}×`,
+  },
 };
 
 const GROUPS = [
+  { title: '速度', note: 'SPEED', params: ['speed'] },
   { title: '声线', note: 'VOICE', params: ['pitch', 'formant'] },
   { title: '频谱', note: 'TONE', params: ['body', 'warmth', 'presence', 'air'] },
   { title: '质感', note: 'TEXTURE', params: ['rasp', 'breath'] },
@@ -204,15 +213,26 @@ function formatSigned(value, unit, digits) {
   return `${sign}${abs}${unit}`;
 }
 
-function zeroParams() {
+function paramDefault(key) {
+  return Number.isFinite(PARAM_DEFAULTS[key]) ? PARAM_DEFAULTS[key] : 0;
+}
+
+function paramValue(item, key) {
+  const raw = item && item.params ? item.params[key] : undefined;
+  if (raw === undefined || raw === null || raw === '') return paramDefault(key);
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : paramDefault(key);
+}
+
+function defaultParams() {
   const params = {};
-  PARAM_KEYS.forEach((key) => { params[key] = 0; });
+  PARAM_KEYS.forEach((key) => { params[key] = paramDefault(key); });
   return params;
 }
 
 function detectPreset(item) {
   const found = PRESETS.find((preset) =>
-    PARAM_KEYS.every((key) => Math.abs((item.params[key] || 0) - preset.params[key]) < 0.001));
+    TIMBRE_KEYS.every((key) => Math.abs((item.params[key] || 0) - (preset.params[key] || 0)) < 0.001));
   return found ? found.id : 'custom';
 }
 
@@ -244,7 +264,9 @@ function getShapedUrl(item) {
 }
 
 function isPristine(item) {
-  return item.loudness === 'match' && PARAM_KEYS.every((key) => Math.abs(item.params[key] || 0) < 0.001);
+  return item.loudness === 'match'
+    && TIMBRE_KEYS.every((key) => Math.abs(item.params[key] || 0) < 0.001)
+    && Math.abs(paramValue(item, SPEED_KEY) - 1) < 0.001;
 }
 
 function statusFor(item) {
@@ -379,8 +401,10 @@ function buildPresets() {
     button.addEventListener('click', () => {
       const item = activeItem();
       if (!item) return;
-      item.params = {};
-      PARAM_KEYS.forEach((key) => { item.params[key] = preset.params[key] || 0; });
+      const speed = paramValue(item, SPEED_KEY);
+      item.params = defaultParams();
+      TIMBRE_KEYS.forEach((key) => { item.params[key] = preset.params[key] || 0; });
+      item.params[SPEED_KEY] = speed;
       item.presetId = preset.id;
       syncPanel();
       syncShapedWaveformIfNeeded();
@@ -423,7 +447,7 @@ function buildSliders() {
       const valueEl = document.createElement('span');
       valueEl.className = 'slider-value';
       valueEl.dataset.zero = 'true';
-      valueEl.textContent = cfg.format(0);
+      valueEl.textContent = cfg.format(paramDefault(key));
       top.append(label, valueEl);
 
       const input = document.createElement('input');
@@ -433,7 +457,7 @@ function buildSliders() {
       input.min = String(cfg.min);
       input.max = String(cfg.max);
       input.step = String(cfg.step);
-      input.value = '0';
+      input.value = String(paramDefault(key));
       input.dataset.key = key;
       input.title = cfg.hint || '';
       input.setAttribute('aria-label', cfg.label);
@@ -452,6 +476,13 @@ function buildSliders() {
 
       sliderEls.set(key, { input, valueEl });
       row.append(top, input);
+      if (key === SPEED_KEY) {
+        const hint = document.createElement('p');
+        hint.className = 'field-hint speed-hint';
+        hint.id = 'speedHint';
+        row.append(hint);
+        els.speedHint = hint;
+      }
       section.append(row);
     });
 
@@ -465,13 +496,32 @@ function updateSliderVisual(key, value) {
   if (!refs) return;
   refs.input.value = String(value);
   refs.valueEl.textContent = cfg.format(value);
-  refs.valueEl.dataset.zero = Math.abs(value) < 0.0001 ? 'true' : 'false';
+  refs.valueEl.dataset.zero = Math.abs(value - paramDefault(key)) < 0.0001 ? 'true' : 'false';
   const pct = clamp(((value - cfg.min) / (cfg.max - cfg.min)) * 100, 0, 100);
-  const start = cfg.bipolar ? Math.min(50, pct) : 0;
-  const end = cfg.bipolar ? Math.max(50, pct) : pct;
+  const origin = Number.isFinite(cfg.origin) ? cfg.origin : (cfg.bipolar ? (cfg.min + cfg.max) / 2 : cfg.min);
+  const originPct = clamp(((origin - cfg.min) / (cfg.max - cfg.min)) * 100, 0, 100);
+  const start = Math.min(originPct, pct);
+  const end = Math.max(originPct, pct);
   refs.input.style.setProperty('--fill-start', `${start}%`);
   refs.input.style.setProperty('--fill-end', `${end}%`);
   refs.input.setAttribute('aria-valuetext', cfg.format(value));
+  if (key === SPEED_KEY) updateSpeedHint();
+}
+
+function updateSpeedHint() {
+  const hint = els.speedHint;
+  if (!hint) return;
+  const item = activeItem();
+  if (!item) {
+    hint.textContent = '调速 0.1×–3.0×；输出时长随速度变化，音高与音色保持不变。';
+    return;
+  }
+  const source = Number(item.meta && item.meta.duration) || 0;
+  const speed = clamp(paramValue(item, SPEED_KEY), 0.1, 3);
+  const label = PARAM_CONFIG.speed.format(speed);
+  hint.textContent = Math.abs(speed - 1) < 0.0001
+    ? `调速 0.1×–3.0×；${label} 保持原时长 ${formatTime(source)}。`
+    : `当前 ${label}；原时长 ${formatTime(source)} → 预计 ${formatTime(source / speed)}。`;
 }
 
 function updatePresetUI() {
@@ -494,7 +544,7 @@ function updateLoudnessHint() {
   const item = activeItem();
   els.loudnessHint.textContent = item && item.loudness === 'norm16'
     ? '统一到 -16 LUFS 并限制峰值，适合播客、视频与成片交付。'
-    : '保持原音频的整体响度，只改变音色。';
+    : '保持原音频的整体响度，只改变音色与速度。';
 }
 
 /* ————— queue and status rendering ————— */
@@ -637,7 +687,9 @@ function updateWaveHint() {
   const shapedUrl = getShapedUrl(item);
   const shapedReady = shapedUrl && state.player.peaksShapedUrl === shapedUrl && state.player.peaksShaped;
   if (shapedReady) {
-    els.waveHint.textContent = '叠加对比 · 琥珀原声 / 青色重塑';
+    els.waveHint.textContent = Math.abs(paramValue(item, SPEED_KEY) - 1) >= 0.001
+      ? '叠加对比（时长不同）· 琥珀原声 / 青色重塑'
+      : '叠加对比 · 琥珀原声 / 青色重塑';
   } else if (shapedUrl && state.player.waveShapedFailed) {
     els.waveHint.textContent = '重塑波形暂时无法显示';
   } else if (shapedUrl) {
@@ -684,7 +736,7 @@ function syncPanel() {
     els.formatSelect.value = 'wav24';
     els.loudnessSelect.value = 'match';
     updateLoudnessHint();
-    PARAM_KEYS.forEach((key) => updateSliderVisual(key, 0));
+    PARAM_KEYS.forEach((key) => updateSliderVisual(key, paramDefault(key)));
     updatePresetUI();
     updateActionButtons();
     updateStaleHint();
@@ -697,7 +749,7 @@ function syncPanel() {
   els.formatSelect.value = item.format;
   els.loudnessSelect.value = item.loudness;
   updateLoudnessHint();
-  PARAM_KEYS.forEach((key) => updateSliderVisual(key, item.params[key] || 0));
+  PARAM_KEYS.forEach((key) => updateSliderVisual(key, paramValue(item, key)));
   updatePresetUI();
   updateAB();
   updateStatusUI();
@@ -1178,7 +1230,7 @@ async function exportActive() {
 
 /* ————— queue actions ————— */
 function resetItemSettings(item) {
-  item.params = zeroParams();
+  item.params = defaultParams();
   item.loudness = 'match';
   item.presetId = 'original';
 }
@@ -1213,7 +1265,7 @@ function addItem(data) {
     url: data.url,
     meta: data.meta || {},
     size: Number(data.size) || 0,
-    params: zeroParams(),
+    params: defaultParams(),
     loudness: 'match',
     format: 'wav24',
     presetId: 'original',
@@ -1647,7 +1699,8 @@ function bindPlayerButtons() {
     renderQueue();
     updateStatusUI();
     syncShapedWaveformIfNeeded();
-    toast(`已把当前音色设置应用到全部 ${state.order.length} 段音频。`, 'success');
+    updateSpeedHint();
+    toast(`已把当前音色与速度设置应用到全部 ${state.order.length} 段音频。`, 'success');
   });
 }
 

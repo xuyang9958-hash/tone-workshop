@@ -1,9 +1,10 @@
 """ffmpeg-backed timbre shaping engine for 音色工坊.
 
-The engine deliberately keeps the original duration: pitch and formant shifts
-use rubberband in time-preserving mode, and loudness is matched after shaping.
-Only the Python standard library and an ffmpeg/ffprobe build with rubberband,
-loudnorm, asoftclip, sidechaingate and alimiter are required.
+Pitch and formant shifts use rubberband in time-preserving mode, and an
+optional speed factor (0.1x–3.0x) changes tempo while keeping pitch and
+timbre intact. Duration is preserved when speed is 1.0; loudness is matched
+after shaping. Only the Python standard library and an ffmpeg/ffprobe build
+with rubberband, loudnorm, asoftclip, sidechaingate and alimiter are required.
 """
 from __future__ import annotations
 
@@ -40,8 +41,10 @@ PARAM_SPECS: dict[str, tuple[float, float]] = {
     "air": (-12.0, 12.0),        # dB, high shelf @ 10 kHz
     "rasp": (0.0, 100.0),        # 0..100 grit / soft saturation amount
     "breath": (0.0, 100.0),      # 0..100 gated breath-noise amount
+    "speed": (0.1, 3.0),         # playback speed multiplier; 1.0 = original
 }
 DEFAULT_PARAMS: dict[str, float] = {key: 0.0 for key in PARAM_SPECS}
+DEFAULT_PARAMS["speed"] = 1.0
 LOUDNESS_MODES = {"match", "norm16"}
 
 FORMATS: dict[str, dict[str, Any]] = {
@@ -107,7 +110,7 @@ def normalize_params(raw: dict[str, Any] | None) -> dict[str, Any]:
     params: dict[str, Any] = {}
     for key, (low, high) in PARAM_SPECS.items():
         try:
-            value = float(raw.get(key, 0.0))
+            value = float(raw.get(key, DEFAULT_PARAMS[key]))
         except (TypeError, ValueError) as exc:
             raise EngineError(f"参数 {key} 无效。") from exc
         if not math.isfinite(value):
@@ -197,16 +200,21 @@ def _f(value: float, digits: int = 5) -> str:
     return text if text not in {"", "-0"} else "0"
 
 
-def _rubberband_chain(pitch: float, formant: float) -> list[str]:
-    """Time-preserving pitch / formant shift.
+def _rubberband_chain(pitch: float, formant: float, speed: float = 1.0) -> list[str]:
+    """Pitch / formant shift with an optional tempo change.
 
     Two rubberband passes decouple formants from pitch: first shift both by
     (pitch * formant), then shift pitch back by 1/formant while preserving
     formants. The result keeps pitch at the requested value, formants at the
-    requested ratio, and the source duration unchanged.
+    requested ratio, and duration at source_duration / speed.
+
+    rubberband can trail off before flushing the final fraction of a very
+    slow stretch. The caller therefore pads the input with a little silence
+    and trims the shaped stream to the exact target duration.
     """
     p = 2.0 ** (pitch / 12.0)
     r = 1.0 + formant / 100.0
+    tempo = _f(speed, 8)
     filters: list[str] = []
     if abs(formant) >= 0.05:
         filters.append(
@@ -214,12 +222,12 @@ def _rubberband_chain(pitch: float, formant: float) -> list[str]:
             "channels=together:transients=crisp"
         )
         filters.append(
-            f"rubberband=pitch={_f(1.0 / r, 8)}:formant=preserved:tempo=1:"
+            f"rubberband=pitch={_f(1.0 / r, 8)}:formant=preserved:tempo={tempo}:"
             "channels=together:transients=crisp"
         )
-    elif abs(pitch) >= 0.01:
+    elif abs(pitch) >= 0.01 or abs(speed - 1.0) >= 0.001:
         filters.append(
-            f"rubberband=pitch={_f(p, 8)}:formant=preserved:tempo=1:"
+            f"rubberband=pitch={_f(p, 8)}:formant=preserved:tempo={tempo}:"
             "channels=together:transients=crisp"
         )
     return filters
@@ -252,11 +260,23 @@ def build_filter_graph(
     """
     rasp = params["rasp"]
     breath = params["breath"]
-    processed = _rubberband_chain(params["pitch"], params["formant"]) + _eq_chain(params)
+    speed = params["speed"]
+    rubberband = _rubberband_chain(params["pitch"], params["formant"], speed)
+    processed = rubberband + _eq_chain(params)
     base_chain = [f"aformat=sample_rates={sample_rate}:channel_layouts={layout}"]
     if abs(pre_gain_db) >= 0.01:
         base_chain.append(f"volume={_f(pre_gain_db)}dB")
+    if rubberband:
+        # One second of output silence is enough for rubberband to finish
+        # flushing; the trailing trim below cuts it away again.
+        pad_seconds = max(0.25, speed)
+        base_chain.append(f"apad=pad_dur={_f(pad_seconds, 3)}")
     base_chain.extend(processed)
+    if rubberband and duration > 0:
+        target_duration = duration / max(speed, 0.1)
+        base_chain.append(
+            f"atrim=end={_f(target_duration, 6)},asetpts=PTS-STARTPTS"
+        )
     if not processed:
         base_chain.append("anull")
 
@@ -290,7 +310,7 @@ def build_filter_graph(
         nxt = f"s{label_id}"
         parts.append(
             f"anoisesrc=color=pink:amplitude=1:sample_rate={sample_rate}:"
-            f"duration={_f(duration + 1.0, 3)}[raw_noise]"
+            f"duration={_f(duration / max(speed, 0.1) + 1.0, 3)}[raw_noise]"
         )
         pan = ",pan=stereo|c0=c0|c1=c0" if layout == "stereo" else ""
         parts.append(

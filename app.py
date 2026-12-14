@@ -36,6 +36,7 @@ BATCH_DIR = WORK_DIR / "batches"
 
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 MAX_JSON_BYTES = 2 * 1024 * 1024
+APP_VERSION = "1.1"
 
 FILES: dict[str, dict[str, Any]] = {}
 OUTPUTS: dict[str, dict[str, Any]] = {}
@@ -236,7 +237,7 @@ def parse_range(header: str, size: int) -> tuple[int, int] | None | str:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "TimbreStudio/1.0"
+    server_version = f"TimbreStudio/{APP_VERSION}"
 
     # Keep the launcher output quiet; real errors are printed explicitly.
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -374,6 +375,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             info = engine.ffmpeg_info()
             info["python"] = sys.version.split()[0]
+            info["app_version"] = APP_VERSION
             return self.send_json(200, info)
         if path.startswith("/api/original/"):
             file_id = path.rsplit("/", 1)[-1]
@@ -585,7 +587,7 @@ def pick_port(preferred: int) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="音色工坊 · 本地音色重塑工具")
+    parser = argparse.ArgumentParser(description="音色工坊 · 本地音色与速度塑形工具")
     parser.add_argument("--port", type=int, default=int(os.environ.get("TIMBRE_PORT", "8765")))
     parser.add_argument("--no-browser", action="store_true", help="启动后不自动打开浏览器")
     args = parser.parse_args()
@@ -603,7 +605,7 @@ def main() -> int:
     print()
     print("  音色工坊 · Timbre Studio")
     print(f"  本地地址：{url}")
-    print("  只改音色，不改时长；所有处理都在本机完成。")
+    print("  音色与速度塑形；所有处理都在本机完成。")
     if health.get("ok"):
         print("  引擎状态：ffmpeg 就绪")
     else:
