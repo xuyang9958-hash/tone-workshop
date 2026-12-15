@@ -1751,31 +1751,37 @@ function bindUploadEvents() {
   });
 
   let dragDepth = 0;
-  const hasFiles = (event) => Boolean(
-    event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files'),
-  );
+  const droppedFiles = (transfer) => {
+    if (!transfer) return [];
+    const files = Array.from(transfer.files || []);
+    if (files.length) return files;
+    return Array.from(transfer.items || [])
+      .filter((item) => item.kind === 'file')
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+  };
   window.addEventListener('dragenter', (event) => {
-    if (!hasFiles(event)) return;
+    if (!event.dataTransfer) return;
     event.preventDefault();
     dragDepth += 1;
     els.dropOverlay.hidden = false;
   });
   window.addEventListener('dragover', (event) => {
-    if (!hasFiles(event)) return;
+    if (!event.dataTransfer) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
   });
   window.addEventListener('dragleave', (event) => {
-    if (!hasFiles(event)) return;
+    if (!event.dataTransfer) return;
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) els.dropOverlay.hidden = true;
   });
   window.addEventListener('drop', (event) => {
-    if (!hasFiles(event)) return;
+    if (!event.dataTransfer) return;
     event.preventDefault();
     dragDepth = 0;
     els.dropOverlay.hidden = true;
-    uploadFiles(event.dataTransfer.files);
+    uploadFiles(droppedFiles(event.dataTransfer));
   });
   window.addEventListener('dragend', () => {
     dragDepth = 0;

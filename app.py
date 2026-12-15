@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -36,7 +37,7 @@ BATCH_DIR = WORK_DIR / "batches"
 
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 MAX_JSON_BYTES = 2 * 1024 * 1024
-APP_VERSION = "1.1"
+APP_VERSION = "1.2"
 
 FILES: dict[str, dict[str, Any]] = {}
 OUTPUTS: dict[str, dict[str, Any]] = {}
@@ -586,6 +587,41 @@ def pick_port(preferred: int) -> int:
     raise RuntimeError(f"端口 {preferred}–{preferred + 19} 都被占用，请用 --port 指定其他端口。")
 
 
+def find_edge() -> str | None:
+    """查找本机 Microsoft Edge；它和资源管理器同为普通权限，拖拽兼容性最好。"""
+    if os.name != "nt":
+        return None
+    for env_name in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        base = os.environ.get(env_name)
+        if not base:
+            continue
+        candidate = Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def open_browser(url: str) -> None:
+    """Windows 上优先使用 Edge，避免默认浏览器以管理员权限运行时拦截拖拽。"""
+    edge = find_edge()
+    if edge:
+        try:
+            subprocess.Popen(
+                [edge, url],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return
+        except OSError:
+            pass
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="音色工坊 · 本地音色与速度塑形工具")
     parser.add_argument("--port", type=int, default=int(os.environ.get("TIMBRE_PORT", "8765")))
@@ -617,12 +653,7 @@ def main() -> int:
     sys.stdout.flush()
 
     if not args.no_browser:
-        def open_browser() -> None:
-            try:
-                webbrowser.open(url)
-            except Exception:
-                pass
-        threading.Timer(0.7, open_browser).start()
+        threading.Timer(0.7, open_browser, args=(url,)).start()
     try:
         server.serve_forever(poll_interval=0.3)
     except KeyboardInterrupt:
